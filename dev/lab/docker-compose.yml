@@ -1,0 +1,62 @@
+# Disposable local Mattermost lab for the MS Teams Meetings plugin.
+#
+# SECURITY / SCOPE NOTES:
+# - This is a throwaway lab for local plugin development / security auditing only.
+# - All credentials below are FAKE, local-only values. Do NOT reuse them anywhere real.
+# - Ports are bound to 127.0.0.1 only, so the service stays private to this VM.
+# - Do NOT point this at a real Microsoft tenant or a public Mattermost server.
+
+name: msteams-meetings-lab
+
+services:
+  postgres:
+    image: postgres:13-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mmuser
+      POSTGRES_PASSWORD: mmuser_local_lab_pw
+      POSTGRES_DB: mattermost_lab
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost_lab"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mattermost:
+    image: mattermost/mattermost-team-edition:10.11
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Bind to loopback only: keep the lab private to this cloud VM.
+      - "127.0.0.1:8065:8065"
+    environment:
+      # Database
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:mmuser_local_lab_pw@postgres:5432/mattermost_lab?sslmode=disable&connect_timeout=10"
+      # Service
+      MM_SERVICESETTINGS_SITEURL: "http://localhost:8065"
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      MM_SERVICESETTINGS_LOCALMODESOCKETLOCATION: "/var/tmp/mattermost_local.socket"
+      # Plugins: enable framework + uploads so the locally built plugin can be deployed
+      MM_PLUGINSETTINGS_ENABLE: "true"
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+      MM_PLUGINSETTINGS_AUTOMATICPREPACKAGEDPLUGINS: "true"
+      # Allow test account creation without SMTP
+      MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION: "false"
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+    volumes:
+      # Mount the locally built plugin bundle(s) so mmctl (run inside the container)
+      # can add them from disk. Read-only.
+      - ../../dist:/opt/plugin-dist:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8065/api/v4/system/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres_data:
